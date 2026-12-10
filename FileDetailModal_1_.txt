@@ -1,0 +1,278 @@
+import React, { useEffect, useRef, useState, useCallback } from "react";
+import { useGetFileInfoQuery } from "../../store/api";
+import {
+    Box,
+    Button,
+    Dialog,
+    DialogActions,
+    DialogContent,
+    DialogTitle,
+    Typography,
+    Chip,
+    Stack,
+    Fade,
+    CircularProgress,
+    IconButton,
+    Tooltip
+} from "@mui/material";
+import InsertDriveFileOutlinedIcon from "@mui/icons-material/InsertDriveFileOutlined";
+import ReactMarkdown from "react-markdown";
+import rehypeRaw from "rehype-raw";
+import remarkBreaks from "remark-breaks";
+import DownloadIcon from '@mui/icons-material/Download';
+import CloseIcon from "@mui/icons-material/Close";
+import MyLocationIcon from '@mui/icons-material/MyLocation';
+import {responsiveFileModalStyles} from "../Styles/ModalStyles";
+
+export default function FileDetailModal({ open, onClose, selectedFile, handleDownloadFile, start = 0, end = 0 }) {
+    const { data: file, refetch } = useGetFileInfoQuery(selectedFile, { skip: !selectedFile });
+    const contentRef = useRef(null);
+    const [readyToShow, setReadyToShow] = useState(false);
+
+    useEffect(() => {
+        if (selectedFile) refetch();
+    }, [selectedFile, refetch]);
+
+    useEffect(() => {
+        if (!open) setReadyToShow(false);
+    }, [open]);
+
+    const highlightRange = useCallback(() => {
+        if (!contentRef.current || start >= end) return;
+
+        contentRef.current
+            .querySelectorAll("mark.highlight")
+            .forEach((el) => el.replaceWith(...el.childNodes));
+
+        const walker = document.createTreeWalker(contentRef.current, NodeFilter.SHOW_TEXT);
+        let currentPos = 0;
+        const nodesToHighlight = [];
+
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            const nodeLen = node.textContent.length;
+
+            const nodeStart = currentPos;
+            const nodeEnd = currentPos + nodeLen;
+
+            if (nodeEnd > start && nodeStart < end) {
+                nodesToHighlight.push({
+                    node,
+                    startOffset: Math.max(0, start - nodeStart),
+                    endOffset: Math.min(nodeLen, end - nodeStart),
+                });
+            }
+
+            currentPos += nodeLen;
+        }
+
+        nodesToHighlight.forEach(({ node, startOffset, endOffset }) => {
+            const range = document.createRange();
+            range.setStart(node, startOffset);
+            range.setEnd(node, endOffset);
+
+            const mark = document.createElement("mark");
+            mark.className = "highlight";
+
+            const contents = range.extractContents();
+            mark.appendChild(contents);
+            range.insertNode(mark);
+        });
+    }, [start, end]);
+
+    useEffect(() => {
+        if (readyToShow) highlightRange();
+    }, [readyToShow, highlightRange]);
+
+    const handleDialogEntered = () => {
+        if (contentRef.current) {
+            const highlighted = contentRef.current.querySelector(".highlight");
+            if (highlighted) {
+                const container = contentRef.current;
+                const offsetTop = highlighted.offsetTop;
+                const offsetHeight = highlighted.offsetHeight;
+                const containerHeight = container.clientHeight;
+                container.scrollTop = offsetTop - containerHeight / 2 + offsetHeight / 2;
+            }
+            setReadyToShow(true);
+        }
+    };
+
+    const scrollToHighlight = useCallback(() => {
+        if (!contentRef.current) return;
+        const highlighted = contentRef.current.querySelector("mark.highlight");
+        if (highlighted) {
+            const container = contentRef.current;
+            const offsetTop = highlighted.offsetTop;
+            const offsetHeight = highlighted.offsetHeight;
+            const containerHeight = container.clientHeight;
+            // smooth scroll to center the highlighted element
+            container.scrollTo({
+                top: Math.max(0, offsetTop - containerHeight / 2 + offsetHeight / 2),
+                behavior: 'smooth'
+            });
+        }
+    }, []);
+
+    return (
+        <Dialog
+            open={open}
+            onClose={onClose}
+            fullWidth
+            maxWidth="md"
+            TransitionComponent={Fade}
+            TransitionProps={{ onEntered: handleDialogEntered }}
+            sx={{
+                "& .MuiDialog-container": {
+                    "& .MuiPaper-root": {
+                        width: 1,
+                        maxWidth: "50vw",
+                        height: "65vh",
+                        borderRadius: '20px',
+                        p: 2,
+                        bgcolor: "#f3f6fb"
+                    },
+                },
+            }}
+        >
+            <DialogTitle>
+                <Box display="flex" alignItems="center" justifyContent="space-between">
+                    <Typography fontWeight="bold" sx={responsiveFileModalStyles.title}>
+                        Информация о файле
+                    </Typography>
+
+                    {file?.plain_text && (typeof start === 'number' && typeof end === 'number' && end > start) && (
+                        <Tooltip title="Перейти к выделенному тексту">
+                            <IconButton onClick={scrollToHighlight} size="small">
+                                <MyLocationIcon />
+                            </IconButton>
+                        </Tooltip>
+                    )}
+                </Box>
+            </DialogTitle>
+
+            <DialogContent
+                sx={{
+                    p: 2,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    height: '100%',
+                    bgcolor: "#f3f6fb",
+                }}
+            >
+                {/* Название файла */}
+                <Box my={1} flexDirection="row" display="flex" alignItems="center">
+                    <InsertDriveFileOutlinedIcon sx={responsiveFileModalStyles.icon} />
+                    <Typography fontWeight={500} mx={1} textAlign="center" wordBreak="break-word" sx={responsiveFileModalStyles.body}>
+                        {file?.name}
+                    </Typography>
+                </Box>
+
+                {/* Аннотация */}
+                {file?.file_info?.annotation && (
+                    <Box mt={2}>
+                        <Typography sx={responsiveFileModalStyles.subtitle} fontWeight={600} gutterBottom>
+                            Аннотация:
+                        </Typography>
+                        <Typography sx={responsiveFileModalStyles.body} color="text.secondary" whiteSpace="pre-wrap">
+                            {file.file_info.annotation}
+                        </Typography>
+                    </Box>
+                )}
+
+                {/* Метаданные */}
+                {file?.file_info?.metadata && (
+                    <Box mt={2}>
+                        <Typography sx={responsiveFileModalStyles.subtitle} fontWeight={600} gutterBottom>
+                            Метаданные:
+                        </Typography>
+                        <Typography sx={responsiveFileModalStyles.body} color="text.secondary" whiteSpace="pre-wrap">
+                            {file.file_info.metadata}
+                        </Typography>
+                    </Box>
+                )}
+
+                {/* Теги */}
+                {file?.file_info?.tags?.length > 0 && (
+                    <Box mt={2}>
+                        <Typography variant="subtitle2" fontWeight={600} gutterBottom>
+                            Теги:
+                        </Typography>
+                        <Stack direction="row" flexWrap="wrap" gap={1}>
+                            {file.file_info.tags.map((t, idx) => (
+                                <Chip key={idx} label={t.tag} variant="outlined" color="primary"/>
+                            ))}
+                        </Stack>
+                    </Box>
+                )}
+
+                {file?.plain_text && (
+                    <Box
+                        mt={2}
+                        flex={1}
+                        p={2}
+                        ref={contentRef}
+                        sx={{
+                            position: "relative",
+                            overflowY: "auto",
+                            whiteSpace: "pre-wrap",
+                            wordBreak: "break-word",
+                            bgcolor: "white",
+                            borderRadius: "12px",
+                            boxShadow: "inset 0 1px 4px rgba(0,0,0,0.1)",
+                            ...responsiveFileModalStyles.mainText
+                        }}
+                    >
+                        {!readyToShow && (
+                            <Box
+                                sx={{
+                                    position: "absolute",
+                                    top: 0,
+                                    left: 0,
+                                    width: "100%",
+                                    height: "100%",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    bgcolor: "rgba(255,255,255,0.6)",
+                                    zIndex: 1,
+                                    borderRadius: "12px"
+                                }}
+                            >
+                                <CircularProgress />
+                            </Box>
+                        )}
+
+                        <Box sx={{ opacity: readyToShow ? 1 : 0, transition: "opacity 0.3s" }}>
+                            <ReactMarkdown rehypePlugins={[rehypeRaw]} remarkPlugins={[remarkBreaks]}>
+                                {file.plain_text}
+                            </ReactMarkdown>
+                        </Box>
+                    </Box>
+                )}
+            </DialogContent>
+
+            <DialogActions>
+                <Button
+                    variant="outlined"
+                    component="span"
+                    startIcon={<DownloadIcon sx={responsiveFileModalStyles.icon} />}
+                    onClick={() => handleDownloadFile(file.file)}
+                    sx={responsiveFileModalStyles.button}
+                >
+                    Скачать
+                </Button>
+                <Button
+                    onClick={onClose}
+                    variant="outlined"
+                    component="span"
+                    startIcon={<CloseIcon sx={responsiveFileModalStyles.icon} />}
+                    color="error"
+                    sx={responsiveFileModalStyles.button}
+                >
+                    Закрыть
+                </Button>
+            </DialogActions>
+        </Dialog>
+    );
+}
